@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -120,12 +120,12 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
         if not lines[index].startswith(">"):
             index += 1
             continue
-        fields = lines[index].split()
+        fields = lines[index][1:].split()
+        seconds = float(fields[5])
         timestamp = datetime(
-            int(fields[1]), int(fields[2]), int(fields[3]), int(fields[4]), int(float(fields[5])),
-            int(round((float(fields[5]) % 1) * 1e6)) * 1000, tzinfo=timezone.utc,
-        )
-        satellite_count = int(fields[8])
+            *(int(field) for field in fields[:5]), tzinfo=timezone.utc,
+        ) + timedelta(seconds=seconds)
+        satellite_count = int(fields[7])
         pseudoranges: dict[str, float] = {}
         for line in lines[index + 1:index + satellite_count + 1]:
             if not line.startswith("G"):

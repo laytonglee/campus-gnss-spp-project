@@ -186,21 +186,21 @@ The pipeline writes these files into `results/`:
 | `position_statistics.csv` | Duration, valid fixes, ENU standard deviations, median PDOP, and median residual RMS |
 | `analysis_summary.txt` | Human-readable experiment summary |
 | `trajectory.png` | Median-centered horizontal E/N trajectory |
-| `pdop.png` | PDOP by epoch |
-| `residuals.png` | Post-fit residual RMS by epoch |
-| `trajectory_analysis.png` | Combined horizontal, vertical, PDOP, and residual overview |
-| `spp_analysis.png` | Equivalent overview produced by the accuracy notebook |
+| `enu_vs_time.png` | East, north, and up offsets against elapsed time |
+| `pdop.png` | PDOP against elapsed time |
+| `residuals.png` | Post-fit residual RMS against elapsed time |
+| `trajectory_analysis.png` | Combined trajectory, ENU, PDOP, and residual overview |
+
+Time-series plots use elapsed minutes from the first observation, rather than
+assuming every recorded epoch is one second apart. Epochs without a position
+fix appear as gaps. ENU offsets are relative to the median solution, not a
+surveyed reference.
 
 ## Results and interpretation
 
-The current GPS-only run produced:
-
-- **Duration:** 20.00 minutes; **epochs:** 1,117
-- **Valid epochs:** 1,117 of 1,117 with six GPS satellites usable
-- **PDOP:** median 3.86; observed range 3.70–7.50
-- **Median post-fit residual RMS:** about 421.6 m
-- **Median-centered ENU standard deviation:** east 8.42 km, north 5.45 km,
-  up 4.57 km
+Run the solver or accuracy notebook to obtain current statistics. Earlier
+outputs were produced before the observation timestamp parser was corrected
+and should not be used to evaluate the solution.
 
 These are repeatability/scatter statistics around the median solution, not
 accuracy relative to surveyed ground truth. The unexpectedly large scatter

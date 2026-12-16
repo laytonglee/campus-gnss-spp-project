@@ -1,0 +1,7 @@
+Observation duration: 20.28 min
+Total epochs: 1117
+Fixed epochs: 1117 (100.0%)
+GPS navigation PRNs: G05, G11, G15, G20, G21, G29
+Median-centered ENU standard deviation (m): E=57.996, N=270.674, U=7.357
+PDOP median/min/max: 3.84/3.69/7.48
+Residual RMS median (m): 1.031

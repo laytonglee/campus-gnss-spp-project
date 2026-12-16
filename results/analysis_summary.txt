@@ -1,8 +1,7 @@
-Duration (min): 20.0
-Epochs: 1117
-Valid fixes: 1117
-Valid fix rate (%): 100.0
-Median PDOP: 3.8573760216119157
-PDOP min / max: 3.70 / 7.50
-Median residual RMS (m): 421.5552084975154
-ENU std E / N / U (m): 8420.604 / 5447.639 / 4569.523
+Observation duration: 20.28 min
+Total epochs: 1117
+Fixed epochs: 1117 (100.0%)
+GPS navigation PRNs: G05, G11, G15, G20, G21, G29
+Median-centered ENU standard deviation (m): E=57.996, N=270.674, U=7.357
+PDOP median/min/max: 3.84/3.69/7.48
+Residual RMS median (m): 1.031
