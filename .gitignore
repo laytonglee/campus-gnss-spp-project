@@ -1,0 +1,17 @@
+# Project-local environment
+/.venv/
+
+# Python bytecode and packaging artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Jupyter-generated checkpoint directories
+.ipynb_checkpoints/
+
+# Build and analysis caches
+/build/
+/dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

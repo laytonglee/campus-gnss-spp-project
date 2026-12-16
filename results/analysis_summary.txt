@@ -1,0 +1,8 @@
+Duration (min): 20.0
+Epochs: 1117
+Valid fixes: 1117
+Valid fix rate (%): 100.0
+Median PDOP: 3.8573760216119157
+PDOP min / max: 3.70 / 7.50
+Median residual RMS (m): 421.5552084975154
+ENU std E / N / U (m): 8420.604 / 5447.639 / 4569.523
