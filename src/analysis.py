@@ -9,6 +9,7 @@ import numpy as np
 
 from least_squares import ecef_to_enu, solve_epoch
 from rinex_reader import parse_nav, parse_obs
+from constants import C
 
 
 def create_analysis_figures(
@@ -16,6 +17,7 @@ def create_analysis_figures(
     enu: np.ndarray,
     pdop: np.ndarray,
     residual_rms: np.ndarray,
+    clock_bias: np.ndarray | None = None,
 ) -> dict[str, plt.Figure]:
     """Create trajectory and quality plots aligned to observation time."""
     overview, axes = plt.subplots(2, 2, figsize=(12, 8), constrained_layout=True)
@@ -54,13 +56,49 @@ def create_analysis_figures(
     residual_ax.set(xlabel="Elapsed time (min)", ylabel="Residual RMS (m)", title="Post-fit pseudorange residual")
     residual_ax.grid(True, alpha=0.3)
 
-    return {
+    figures = {
         "trajectory_analysis.png": overview,
         "trajectory.png": trajectory,
         "enu_vs_time.png": components,
         "pdop.png": pdop_fig,
         "residuals.png": residual_fig,
     }
+    if clock_bias is not None:
+        clock_fig, clock_ax = plt.subplots(figsize=(10, 4), constrained_layout=True)
+        clock_ax.plot(elapsed_minutes, clock_bias / C * 1e3)
+        clock_ax.set(xlabel="Elapsed time (min)", ylabel="Receiver clock bias (ms)",
+                     title="Estimated receiver clock bias")
+        clock_ax.grid(True, alpha=0.3)
+        figures["receiver_clock.png"] = clock_fig
+    return figures
+
+
+def add_clock_diagnostics(rows: list[dict[str, object]], epochs: list[dict[str, object]]) -> str:
+    """Compare consecutive clock changes with raw common-satellite code changes."""
+    for index, row in enumerate(rows):
+        row["epoch_gap_s"] = math.nan
+        row["clock_step_m"] = math.nan
+        row["common_code_step_m"] = math.nan
+        if index == 0:
+            continue
+        row["epoch_gap_s"] = epochs[index]["time"] - epochs[index - 1]["time"]
+        if not row["fixed"] or not rows[index - 1]["fixed"]:
+            continue
+        row["clock_step_m"] = row["clock_bias_m"] - rows[index - 1]["clock_bias_m"]
+        previous = epochs[index - 1]["measurements"]
+        current = epochs[index]["measurements"]
+        common = previous.keys() & current.keys()
+        if common:
+            row["common_code_step_m"] = float(np.median([current[prn] - previous[prn] for prn in common]))
+    steps = [row for row in rows if np.isfinite(row["clock_step_m"])]
+    if not steps:
+        return "Clock changes: no consecutive valid fixes available\n"
+    largest = max(steps, key=lambda row: abs(row["clock_step_m"]))
+    return (
+        f"Largest adjacent receiver clock change: {largest['clock_step_m']:.3f} m "
+        f"at {largest['time_gps']} GPS; elapsed {largest['epoch_gap_s']:.3f} s; "
+        f"median common GPS code change {largest['common_code_step_m']:.3f} m\n"
+    )
 
 
 def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[str, object]]:
@@ -69,9 +107,12 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
     ephemerides = parse_nav(nav_path)
     state = np.r_[approximate_xyz, 0.0]
     rows = []
+    solution_rejections: dict[str, int] = {}
+    ephemeris_rejections: dict[str, int] = {}
     for epoch in epochs:
         solution, residual_rms, pdop, used = solve_epoch(
-            epoch["time"], epoch["measurements"], ephemerides, state
+            epoch["time"], epoch["measurements"], ephemerides, state,
+            solution_rejections, ephemeris_rejections,
         )
         if solution is None:
             position = [math.nan, math.nan, math.nan, math.nan]
@@ -79,7 +120,7 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
             state = solution
             position = solution.tolist()
         rows.append({
-            "time_utc": epoch["datetime"].isoformat(),
+            "time_gps": epoch["datetime"].replace(tzinfo=None).isoformat(),
             "gps_observations": len(epoch["measurements"]),
             "used": used,
             "x_m": position[0],
@@ -91,6 +132,7 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
             "fixed": int(solution is not None),
         })
 
+    clock_summary = add_clock_diagnostics(rows, epochs)
     with (output_dir / "spp_results.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -118,6 +160,9 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
         f"PDOP median/min/max: {np.median(fixed_pdop):.2f}/"
         f"{np.min(fixed_pdop):.2f}/{np.max(fixed_pdop):.2f}\n"
         f"Residual RMS median (m): {np.median(fixed_rms):.3f}\n"
+        f"Rejected epochs by reason: {solution_rejections or 'none'}\n"
+        f"Excluded satellite observations by ephemeris reason: {ephemeris_rejections or 'none'}\n"
+        f"{clock_summary}"
     )
     (output_dir / "analysis_summary.txt").write_text(summary)
 
@@ -128,6 +173,7 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
         elapsed_minutes, enu_by_epoch,
         np.array([row["pdop"] for row in rows]),
         np.array([row["residual_rms_m"] for row in rows]),
+        np.array([row["clock_bias_m"] for row in rows]),
     )
     for filename, figure in figures.items():
         figure.savefig(output_dir / filename, dpi=160)

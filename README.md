@@ -6,8 +6,8 @@ positioning (SPP) implementation. It includes the original u-blox recording,
 RINEX 3 observation/navigation files, modular Python source, three instructional
 notebooks, and generated result files.
 
-The supplied observation log has 1,117 approximately one-second epochs from
-17:05:16.999 to 17:25:33.991 UTC, or about 20 minutes. This exceeds the
+The supplied observation log has 1,117 epochs from 17:05:16.999 to
+17:25:33.991 GPS time, or about 20.28 minutes, with some gaps. This exceeds the
 assignment's ten-minute collection requirement.
 
 ## Project structure
@@ -147,26 +147,33 @@ The implementation is GPS-only and uses the `C1C` pseudorange field:
 1. The RINEX reader obtains GPS C1C observations and the approximate receiver
    ECEF coordinate from the observation header. It parses GPS broadcast
    ephemerides from the NAV file.
-2. For each observed GPS satellite, the nearest available ephemeris is selected
-   by wrapped GPS time. Satellites without a corresponding navigation record
-   are skipped.
+2. For each observed GPS satellite, the nearest healthy ephemeris within its
+   broadcast fit interval is selected using its GPS week and reference time.
+   The fit interval is centered on the reference time; if omitted or zero, a
+   four-hour total interval is assumed. Missing health/week, unhealthy
+   satellites and out-of-fit records are excluded and counted in the summary.
+   This is post-processing and can use a record transmitted after an epoch.
 3. The broadcast Kepler orbit is propagated with the harmonic corrections and
    inclination/node evolution. Satellite clock bias includes the broadcast
    polynomial and relativistic correction.
-4. The satellite state is evaluated at estimated signal transmit time. Earth
-   rotation during signal travel is applied to satellite ECEF coordinates.
+4. The satellite state is evaluated at estimated signal transmit time with
+   satellite clock correction. The first-order Sagnac correction accounts for
+   Earth rotation using geometric range rather than the receiver-clock-biased
+   pseudorange.
 5. Iterative least squares estimates receiver `[X, Y, Z]` and receiver clock
    bias in metres from the pseudorange model:
 
    ```text
-   P_i = geometric_range_i + receiver_clock_bias_m
+   P_i = geometric_range_i + Sagnac_i + receiver_clock_bias_m
         - c * satellite_clock_bias_s
    ```
 
-6. The solver requires at least four usable satellites. It reports a solution,
-   number of satellites used, post-fit pseudorange residual RMS, and PDOP for
-   each valid epoch. Epochs without a solution are represented as unavailable,
-   not carried forward as a fabricated position.
+6. The solver requires at least four usable satellites and rejects
+   non-converged, singular or ill-conditioned geometry. It recomputes
+   post-fit residuals and PDOP at the returned position. Epochs without a
+   solution are unavailable, not carried forward as fabricated positions.
+   With exactly four satellites, the four estimated unknowns leave no residual
+   redundancy, so a small residual does not establish accuracy.
 7. ECEF positions are converted to local ENU offsets relative to the median
    solution position for trajectory plots and repeatability statistics.
 
@@ -181,7 +188,7 @@ The pipeline writes these files into `results/`:
 
 | Output | Contents |
 |---|---|
-| `spp_results.csv` | Per-epoch UTC time, GPS measurement counts, ECEF solution, receiver clock bias, residual RMS, PDOP, and fixed flag |
+| `spp_results.csv` | Per-epoch GPS time (`time_gps`), GPS measurement counts, ECEF solution, receiver clock bias, residual RMS, PDOP, fixed flag, epoch gap, clock step and median common-satellite code step |
 | `enu_errors_m.csv` | East, north, and up offsets relative to the median SPP position |
 | `position_statistics.csv` | Duration, valid fixes, ENU standard deviations, median PDOP, and median residual RMS |
 | `analysis_summary.txt` | Human-readable experiment summary |
@@ -189,6 +196,7 @@ The pipeline writes these files into `results/`:
 | `enu_vs_time.png` | East, north, and up offsets against elapsed time |
 | `pdop.png` | PDOP against elapsed time |
 | `residuals.png` | Post-fit residual RMS against elapsed time |
+| `receiver_clock.png` | Estimated receiver clock bias in milliseconds against elapsed time |
 | `trajectory_analysis.png` | Combined trajectory, ENU, PDOP, and residual overview |
 
 Time-series plots use elapsed minutes from the first observation, rather than
@@ -199,8 +207,21 @@ surveyed reference.
 ## Results and interpretation
 
 Run the solver or accuracy notebook to obtain current statistics. Earlier
-outputs were produced before the observation timestamp parser was corrected
-and should not be used to evaluate the solution.
+outputs were produced before timestamp and solver corrections and should not
+be used to evaluate the updated solution. The CSV's `time_gps` field is GPS
+time, not UTC; no GPS-to-UTC leap-second conversion is applied. The supplied
+observation header does not state whether receiver-clock offsets were applied;
+the solver estimates a receiver clock bias per epoch rather than inventing a
+clock correction.
+
+The corrected run on the supplied data found a largest adjacent receiver-clock
+step of approximately -10,792,420 m in 0.964 s. The median simultaneous change
+in common GPS pseudoranges was approximately -10,792,284 m. This is evidence
+of a large common-mode measurement/clock change, not proof of its physical
+cause. Raw epoch gaps and per-epoch clock/code steps are retained in the CSV
+for investigation. The run excluded 441 satellite observations outside the
+fit interval and 1,332 observations without matching GPS ephemerides. It
+contained 27 four-satellite epochs with no residual degrees of freedom.
 
 These are repeatability/scatter statistics around the median solution, not
 accuracy relative to surveyed ground truth. The unexpectedly large scatter
@@ -212,11 +233,23 @@ measurement redundancy can all bias a pseudorange solution. PDOP describes
 satellite geometry only; it cannot detect multipath or other measurement
 biases, so PDOP and residual RMS should be interpreted together.
 
+Orbit propagation is checked against an independently integrated synthetic
+two-body orbit and against a separate bisection/matrix formulation for the
+recorded G05 ephemeris. These checks are not a substitute for comparison with
+an independently validated GNSS implementation or precise orbit products;
+that external comparison remains outstanding.
+
 Potential improvements include recording complete same-session navigation
 data for all observed constellations, implementing constellation-specific
 time/clock models, adding elevation/CN0-dependent weighting and robust
 outlier rejection, applying suitable ionospheric/tropospheric models, and
 comparing against surveyed or differential-GNSS reference coordinates.
+
+Run the focused automated tests with:
+
+```powershell
+uv run --no-sync python -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ## Troubleshooting
 

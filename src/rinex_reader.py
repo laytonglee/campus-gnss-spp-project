@@ -37,6 +37,9 @@ class Ephemeris:
     arg_perigee: float
     omega_dot: float
     idot: float
+    gps_week: int | None = None
+    health: int | None = None
+    fit_interval_hours: float | None = None
 
 
 def _numbers(text: str) -> list[float]:
@@ -44,6 +47,7 @@ def _numbers(text: str) -> list[float]:
 
 
 def gps_seconds(timestamp: datetime) -> float:
+    """Treat the RINEX GPS calendar fields as a GPS-timescale duration."""
     return (timestamp.replace(tzinfo=timezone.utc) - GPS_EPOCH).total_seconds()
 
 
@@ -75,6 +79,13 @@ def parse_nav(path: Path) -> dict[str, list[Ephemeris]]:
         if len(values) < 24:
             index += 8
             continue
+        def nav_field(line_offset: int, field_index: int) -> float | None:
+            field = lines[index + line_offset][4 + 19 * field_index:4 + 19 * (field_index + 1)].strip()
+            return float(field.replace("D", "E")) if field else None
+
+        gps_week = nav_field(5, 2)
+        health = nav_field(6, 1)
+        fit_interval = nav_field(7, 1)
         eph = Ephemeris(
             prn=header[:3].strip(), toc=toc,
             af0=values[0], af1=values[1], af2=values[2],
@@ -83,6 +94,9 @@ def parse_nav(path: Path) -> dict[str, list[Ephemeris]]:
             toe=values[11], cic=values[12], omega0=values[13], cis=values[14],
             i0=values[15], crc=values[16], arg_perigee=values[17],
             omega_dot=values[18], idot=values[19],
+            gps_week=int(gps_week) if gps_week is not None else None,
+            health=int(health) if health is not None else None,
+            fit_interval_hours=fit_interval,
         )
         ephemerides.setdefault(eph.prn, []).append(eph)
         index += 8
@@ -97,6 +111,7 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
     observation_types: dict[str, list[str]] = {}
     approximate_position: np.ndarray | None = None
     header_end: int | None = None
+    observation_time_system = ""
     for index, line in enumerate(lines):
         if "SYS / # / OBS TYPES" in line:
             fields = line[:60].split()
@@ -104,6 +119,8 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
                 observation_types[fields[0]] = fields[2:]
         if "APPROX POSITION XYZ" in line:
             approximate_position = np.array([float(value) for value in line[:60].split()[:3]])
+        if "TIME OF FIRST OBS" in line:
+            observation_time_system = line[48:51].strip()
         if "END OF HEADER" in line:
             header_end = index + 1
             break
@@ -111,6 +128,8 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
         raise ValueError(f"RINEX observation file is missing required header fields: {path}")
     if "C1C" not in observation_types.get("G", []):
         raise ValueError(f"RINEX observation file has no GPS C1C field: {path}")
+    if observation_time_system and observation_time_system != "GPS":
+        raise ValueError(f"Unsupported observation time system {observation_time_system!r}: {path}")
 
     gps_indices = {name: index for index, name in enumerate(observation_types["G"])}
     c1c_index = gps_indices["C1C"]

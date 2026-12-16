@@ -8,13 +8,30 @@ from constants import MU, OMEGA_E
 from rinex_reader import Ephemeris
 
 
+def ephemeris_status(eph: Ephemeris, time_gps: float) -> str:
+    """Screen GPS health and age against half its broadcast fit interval."""
+    if eph.health is None or eph.gps_week is None:
+        return "missing_health_or_week"
+    if eph.health != 0:
+        return "unhealthy"
+    fit_hours = eph.fit_interval_hours
+    if fit_hours is None or fit_hours == 0:
+        fit_hours = 4.0
+    if not math.isfinite(fit_hours) or fit_hours < 0:
+        return "invalid_fit_interval"
+    toe_absolute = eph.gps_week * 604800 + eph.toe
+    if abs(time_gps - toe_absolute) > fit_hours * 1800:
+        return "outside_fit_interval"
+    return "usable"
+
+
 def select_ephemeris(
     ephemerides: dict[str, list[Ephemeris]], prn: str, time_gps: float
 ) -> Ephemeris | None:
-    candidates = ephemerides.get(prn, [])
+    candidates = [eph for eph in ephemerides.get(prn, []) if ephemeris_status(eph, time_gps) == "usable"]
     if not candidates:
         return None
-    return min(candidates, key=lambda eph: abs((time_gps - eph.toe + 302400) % 604800 - 302400))
+    return min(candidates, key=lambda eph: abs(time_gps - (eph.gps_week * 604800 + eph.toe)))
 
 
 def solve_kepler(eph: Ephemeris, time_gps: float) -> tuple[float, float]:
