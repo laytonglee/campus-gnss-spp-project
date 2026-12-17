@@ -1,0 +1,9 @@
+metric,value
+duration_min,20.283199997742972
+epochs,1117
+fixed_epochs,1117
+east_std_m,59.54287008675595
+north_std_m,270.52198049737746
+up_std_m,8.661121540082837
+median_pdop,3.843934812224079
+median_residual_rms_m,0.8345863033504879

@@ -9,11 +9,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from analysis import add_clock_diagnostics
-from constants import C, MU, OMEGA_E
+from constants import C, F_REL, MU, OMEGA_E
 from least_squares import solve_epoch
 from pseudorange import prepare_satellite_measurements
 from rinex_reader import Ephemeris, parse_nav, parse_obs
-from satellite_position import ephemeris_status, satellite_position, select_ephemeris
+from satellite_clock import satellite_clock_correction
+from satellite_position import ephemeris_status, satellite_position, select_ephemeris, solve_kepler
 
 
 def make_ephemeris():
@@ -37,6 +38,33 @@ def rotation_x(angle):
 
 
 class SatelliteOrbitTests(unittest.TestCase):
+    def test_kepler_converges_and_rejects_invalid_elements(self):
+        for eccentricity, mean in ((0.0, 0.4), (0.03, -1.2), (0.9, 0.5)):
+            eph = replace(make_ephemeris(), eccentricity=eccentricity, m0=mean)
+            anomaly, tk = solve_kepler(eph, eph.toc)
+            self.assertAlmostEqual(tk, 0.0)
+            self.assertAlmostEqual(anomaly - eccentricity * math.sin(anomaly), mean, places=12)
+        for invalid in (-0.1, 1.0, float("nan")):
+            with self.subTest(eccentricity=invalid), self.assertRaises(ValueError):
+                solve_kepler(replace(make_ephemeris(), eccentricity=invalid), make_ephemeris().toc)
+        with self.assertRaises(ValueError):
+            solve_kepler(replace(make_ephemeris(), sqrt_a=0.0), make_ephemeris().toc)
+
+    def test_kepler_reports_failure_when_iteration_cannot_converge(self):
+        eph = replace(make_ephemeris(), eccentricity=0.5)
+        with patch("satellite_position.math.sin", return_value=1.0), \
+             patch("satellite_position.math.cos", return_value=1.0), \
+             self.assertRaisesRegex(RuntimeError, "Kepler equation did not converge"):
+            solve_kepler(eph, eph.toc)
+
+    def test_satellite_clock_polynomial_relativity_and_week_wrap(self):
+        eph = replace(make_ephemeris(), af0=1e-4, af1=2e-12, af2=-3e-18)
+        anomaly = 1.2
+        dt = 45.0
+        expected = eph.af0 + eph.af1 * dt + eph.af2 * dt**2 + F_REL * eph.eccentricity * eph.sqrt_a * math.sin(anomaly)
+        self.assertAlmostEqual(satellite_clock_correction(eph, eph.toc + dt, anomaly), expected, places=16)
+        self.assertAlmostEqual(satellite_clock_correction(eph, eph.toc + 604800 + dt, anomaly), expected, places=16)
+
     def test_broadcast_orbit_against_independent_numerical_integration(self):
         eph = make_ephemeris()
         semi_major = eph.sqrt_a**2
@@ -139,7 +167,14 @@ class PositionSolutionTests(unittest.TestCase):
             sagnac = OMEGA_E / C * (pos[0] * result[1] - pos[1] * result[0])
             errors.append(pseudorange - (np.linalg.norm(pos - result[:3]) + sagnac + result[3] - C * sat_clock))
         self.assertAlmostEqual(rms, math.sqrt(float(np.mean(np.square(errors)))), places=9)
-        self.assertGreater(pdop, 0)
+        design = []
+        for _, pos, _, _ in satellites:
+            delta = pos - result[:3]
+            row = -delta / np.linalg.norm(delta) + OMEGA_E / C * np.array([-pos[1], pos[0], 0])
+            design.append(np.r_[row, 1.0])
+        covariance = np.linalg.inv(np.asarray(design).T @ np.asarray(design))
+        expected_pdop = math.sqrt(float(np.trace(covariance[:3, :3])))
+        self.assertAlmostEqual(pdop, expected_pdop, places=10)
         self.assertEqual(count, 6)
 
     def test_rejects_singular_geometry(self):

@@ -26,6 +26,7 @@ assignment's ten-minute collection requirement.
 │   ├── pseudorange.py
 │   ├── least_squares.py
 │   ├── analysis.py
+│   ├── ubx_clock_diagnostics.py
 │   └── spp_main.py
 ├── notebooks/
 │   ├── 01_data_exploration.ipynb
@@ -48,6 +49,7 @@ assignment's ten-minute collection requirement.
 | `pseudorange.py` | Transmit-time satellite states and Earth-rotation correction |
 | `least_squares.py` | Receiver ECEF/clock estimation, PDOP, residual RMS, and ECEF-to-ENU |
 | `analysis.py` | Batch processing, output tables, summary statistics, and figures |
+| `ubx_clock_diagnostics.py` | Inspect raw receiver clock-reset flags and adjacent GPS code changes |
 | `spp_main.py` | Command-line entry point and default input/output locations |
 
 The source directory is added to Python's import path by running the CLI file
@@ -153,9 +155,11 @@ The implementation is GPS-only and uses the `C1C` pseudorange field:
    four-hour total interval is assumed. Missing health/week, unhealthy
    satellites and out-of-fit records are excluded and counted in the summary.
    This is post-processing and can use a record transmitted after an epoch.
-3. The broadcast Kepler orbit is propagated with the harmonic corrections and
-   inclination/node evolution. Satellite clock bias includes the broadcast
-   polynomial and relativistic correction.
+3. Newton-Raphson iteration solves Kepler's equation with a convergence
+   tolerance and explicit failure on invalid inputs or non-convergence. The
+   broadcast orbit includes harmonic corrections and inclination/node
+   evolution. Satellite clock bias includes the broadcast polynomial and
+   relativistic correction.
 4. The satellite state is evaluated at estimated signal transmit time with
    satellite clock correction. The first-order Sagnac correction accounts for
    Earth rotation using geometric range rather than the receiver-clock-biased
@@ -181,6 +185,12 @@ No atmospheric correction is applied in the current solution. The observation
 file includes mixed-constellation measurements, but the supplied navigation
 file contains only six GPS broadcast PRNs, so this implementation deliberately
 does not mix measurements across constellation time systems or datums.
+The RINEX reader is designed for this dataset, not all RINEX files: it reads
+GPS C1C, handles observation-type header continuations, accepts ordinary
+observation epochs and power-failure flags 0 and 1, and rejects other event
+flags and detected multiline satellite observation records. The navigation
+reader supports GPS broadcast ephemerides. A missing observation time-system
+header is treated as GPS; a declared non-GPS time system is rejected.
 
 ## Output files
 
@@ -216,10 +226,24 @@ clock correction.
 
 The corrected run on the supplied data found a largest adjacent receiver-clock
 step of approximately -10,792,420 m in 0.964 s. The median simultaneous change
-in common GPS pseudoranges was approximately -10,792,284 m. This is evidence
-of a large common-mode measurement/clock change, not proof of its physical
-cause. Raw epoch gaps and per-epoch clock/code steps are retained in the CSV
-for investigation. The run excluded 441 satellite observations outside the
+in common GPS pseudoranges was approximately -10,792,284 m. The original
+u-blox RXM-RAWX record at GPS week 2449, time of week 234482.002 s, reports
+the receiver clock-reset-applied status bit. The preceding receiver TOW is
+234481.038 s. For G05, raw code changes from 32,814,314.853 m to
+22,022,030.499 m, or -10,792,284.354 m. This corroborates a reported receiver
+clock reset and a common-mode measurement change; it does not establish why
+the receiver reset its clock. Inspect the raw evidence with:
+
+```powershell
+uv run --no-sync python src\ubx_clock_diagnostics.py --week 2449 --tow 234482.002 --window 5
+```
+
+The diagnostic checks UBX checksums, warns about corrupt/truncated frames,
+and uses valid GPS L1 pseudoranges shared by consecutive RAWX epochs. One
+invalid or truncated UBX frame was reported for this recording. The status
+bit is defined by the [RXM-RAWX message documentation](https://docs.ros.org/en/noetic/api/ublox_msgs/html/msg/RxmRAWX.html).
+Raw epoch gaps and per-epoch clock/code steps are retained in the CSV for
+investigation. The run excluded 441 satellite observations outside the
 fit interval and 1,332 observations without matching GPS ephemerides. It
 contained 27 four-satellite epochs with no residual degrees of freedom.
 
@@ -233,11 +257,50 @@ measurement redundancy can all bias a pseudorange solution. PDOP describes
 satellite geometry only; it cannot detect multipath or other measurement
 biases, so PDOP and residual RMS should be interpreted together.
 
+### Independent mathematical and RTKLIB checks
+
 Orbit propagation is checked against an independently integrated synthetic
-two-body orbit and against a separate bisection/matrix formulation for the
-recorded G05 ephemeris. These checks are not a substitute for comparison with
-an independently validated GNSS implementation or precise orbit products;
-that external comparison remains outstanding.
+two-body orbit and a separate bisection/matrix formulation for the recorded
+G05 ephemeris. Tests also cover Kepler convergence, clock correction and
+week wrap, transmit time, known-position recovery, singular geometry, PDOP,
+and final residuals. The broadcast orbit and clock formulations can be
+cross-checked with ESA Navipedia's
+[satellite coordinates](https://gssc.esa.int/navipedia/index.php/GPS_and_Galileo_Satellite_Coordinates_Computation)
+and [clock modelling](https://gssc.esa.int/navipedia/index.php/Clock_Modelling)
+descriptions.
+
+An optional comparison uses PyRTKLIB 0.2.7 as an independent implementation.
+For available satellites at the first, middle and last epochs, GPS broadcast
+positions agree within 1 mm and clock corrections within 1 ps when supplied
+the same parsed ephemeris. The complete position comparison separately lets
+RTKLIB read the RINEX files and uses GPS, broadcast ephemerides, a zero-degree
+elevation mask and no ionosphere or troposphere model. Among 1,117 epochs,
+1,116 had successful solutions with identical used GPS satellite sets; one
+used a different set and was excluded from the distance statistics:
+
+| 3D difference between SPP and RTKLIB positions | Metres |
+|---|---:|
+| First epoch | 2.607 |
+| Minimum | 1.524 |
+| Median | 2.198 |
+| 95th percentile | 6.107 |
+| Maximum | 14.091 |
+
+These are **differences between implementations, not positioning errors
+against ground truth**. Their measurement processing and weighting are not
+identical; the contribution of individual model differences has not been
+isolated. Comparison with surveyed coordinates or precise products remains
+necessary to assess absolute accuracy.
+
+Run the independent tests without adding PyRTKLIB to the project dependencies:
+
+```powershell
+uv run --no-sync --with pyrtklib==0.2.7 python -m unittest discover -s tests -p "test_rtklib_reference.py" -v
+```
+
+This requires a compatible PyRTKLIB wheel and access to the package or uv's
+cache. The standard test command below skips these optional comparisons when
+PyRTKLIB is unavailable.
 
 Potential improvements include recording complete same-session navigation
 data for all observed constellations, implementing constellation-specific

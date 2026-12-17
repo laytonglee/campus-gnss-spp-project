@@ -36,14 +36,24 @@ def select_ephemeris(
 
 def solve_kepler(eph: Ephemeris, time_gps: float) -> tuple[float, float]:
     """Return eccentric anomaly and wrapped time from ephemeris reference."""
+    if not math.isfinite(time_gps) or not math.isfinite(eph.m0) or not math.isfinite(eph.delta_n):
+        raise ValueError("GPS time and broadcast mean-motion parameters must be finite")
+    if not math.isfinite(eph.sqrt_a) or eph.sqrt_a <= 0:
+        raise ValueError("Broadcast square root of the semi-major axis must be positive and finite")
+    if not math.isfinite(eph.eccentricity) or not 0 <= eph.eccentricity < 1:
+        raise ValueError("Broadcast eccentricity must be finite and in [0, 1)")
     tk = (time_gps - eph.toe + 302400) % 604800 - 302400
     semi_major_axis = eph.sqrt_a**2
     mean_motion = math.sqrt(MU / semi_major_axis**3) + eph.delta_n
     mean_anomaly = eph.m0 + mean_motion * tk
     eccentric_anomaly = mean_anomaly
-    for _ in range(12):
-        eccentric_anomaly = mean_anomaly + eph.eccentricity * math.sin(eccentric_anomaly)
-    return eccentric_anomaly, tk
+    for _ in range(50):
+        residual = eccentric_anomaly - eph.eccentricity * math.sin(eccentric_anomaly) - mean_anomaly
+        step = residual / (1 - eph.eccentricity * math.cos(eccentric_anomaly))
+        eccentric_anomaly -= step
+        if abs(step) < 1e-13:
+            return eccentric_anomaly, tk
+    raise RuntimeError(f"Kepler equation did not converge for {eph.prn} at GPS time {time_gps}")
 
 
 def satellite_position(
@@ -53,7 +63,7 @@ def satellite_position(
     if eccentric_anomaly is None:
         eccentric_anomaly, tk = solve_kepler(eph, time_gps)
     else:
-        _, tk = solve_kepler(eph, time_gps)
+        tk = (time_gps - eph.toe + 302400) % 604800 - 302400
     true_anomaly = math.atan2(
         math.sqrt(1 - eph.eccentricity**2) * math.sin(eccentric_anomaly),
         math.cos(eccentric_anomaly) - eph.eccentricity,

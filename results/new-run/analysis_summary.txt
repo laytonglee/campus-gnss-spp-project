@@ -1,0 +1,10 @@
+Observation duration: 20.28 min
+Total epochs: 1117
+Fixed epochs: 1117 (100.0%)
+GPS navigation PRNs: G05, G11, G15, G20, G21, G29
+Median-centered ENU standard deviation (m): E=59.543, N=270.522, U=8.661
+PDOP median/min/max: 3.84/3.69/12.90
+Residual RMS median (m): 0.835
+Rejected epochs by reason: none
+Excluded satellite observations by ephemeris reason: {'missing_ephemeris': 1332, 'outside_fit_interval': 441}
+Largest adjacent receiver clock change: -10792420.235 m at 2026-12-15T17:08:02.002000 GPS; elapsed 0.964 s; median common GPS code change -10792284.354 m

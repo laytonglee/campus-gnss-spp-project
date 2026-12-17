@@ -106,17 +106,22 @@ def parse_nav(path: Path) -> dict[str, list[Ephemeris]]:
 
 
 def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, object]]]:
-    """Read GPS C1C pseudoranges, epoch times, and approximate ECEF position."""
+    """Read GPS C1C pseudoranges from supported RINEX 3 observation records."""
     lines = path.read_text(errors="replace").splitlines()
     observation_types: dict[str, list[str]] = {}
     approximate_position: np.ndarray | None = None
     header_end: int | None = None
     observation_time_system = ""
+    current_observation_system = ""
     for index, line in enumerate(lines):
         if "SYS / # / OBS TYPES" in line:
-            fields = line[:60].split()
-            if len(fields) >= 3:
-                observation_types[fields[0]] = fields[2:]
+            system = line[:1].strip()
+            if system:
+                current_observation_system = system
+                observation_types.setdefault(system, [])
+            if not current_observation_system:
+                raise ValueError(f"Observation-type continuation has no system: {path}")
+            observation_types[current_observation_system].extend(line[6:60].split())
         if "APPROX POSITION XYZ" in line:
             approximate_position = np.array([float(value) for value in line[:60].split()[:3]])
         if "TIME OF FIRST OBS" in line:
@@ -140,6 +145,9 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
             index += 1
             continue
         fields = lines[index][1:].split()
+        event_flag = int(fields[6])
+        if event_flag not in (0, 1):
+            raise ValueError(f"Unsupported RINEX observation event flag {event_flag} at line {index + 1}: {path}")
         seconds = float(fields[5])
         timestamp = datetime(
             *(int(field) for field in fields[:5]), tzinfo=timezone.utc,
@@ -147,6 +155,8 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
         satellite_count = int(fields[7])
         pseudoranges: dict[str, float] = {}
         for line in lines[index + 1:index + satellite_count + 1]:
+            if not line or line[:3].isspace():
+                raise ValueError(f"Unsupported multiline satellite observation at epoch line {index + 1}: {path}")
             if not line.startswith("G"):
                 continue
             prn = line[:3].strip()
@@ -157,12 +167,15 @@ def parse_obs(path: Path) -> tuple[np.ndarray, dict[str, int], list[dict[str, ob
                 continue
             if value > 1e6:
                 pseudoranges[prn] = value
+        next_index = index + satellite_count + 1
+        if next_index < len(lines) and lines[next_index][:3].isspace():
+            raise ValueError(f"Unsupported multiline satellite observation at epoch line {index + 1}: {path}")
         epochs.append({
             "time": gps_seconds(timestamp),
             "datetime": timestamp,
             "measurements": pseudoranges,
         })
-        index += satellite_count + 1
+        index = next_index
     if not epochs:
         raise ValueError(f"No observation epochs found in RINEX file: {path}")
     return approximate_position, gps_indices, epochs
