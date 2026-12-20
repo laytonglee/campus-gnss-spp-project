@@ -1,0 +1,239 @@
+{
+  "observation_file": "D:\\Sun Yat-sen University\\Fall 2026\\SE 5227 Satellite Navigation\\final-project\\data\\trajectory_data_from_studyroom_to_dorm.obs",
+  "navigation_file": "D:\\Sun Yat-sen University\\Fall 2026\\SE 5227 Satellite Navigation\\final-project\\data\\trajectory_data_from_studyroom_to_dorm.nav",
+  "coefficients": {
+    "alpha": [
+      1.397e-08,
+      -1.49e-08,
+      -5.96e-08,
+      1.192e-07
+    ],
+    "beta": [
+      118800.0,
+      -245800.0,
+      0.0,
+      852000.0
+    ]
+  },
+  "reference_description": null,
+  "coefficient_source": "GPSA/GPSB in supplied RINEX NAV header; validity interval not independently verified",
+  "reference_source": null,
+  "configurations": [
+    {
+      "name": "mask_0",
+      "mask_deg": 0,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "mask_5",
+      "mask_deg": 5,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "mask_10",
+      "mask_deg": 10,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "mask_15",
+      "mask_deg": 15,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "mask_20",
+      "mask_deg": 20,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "mask_30",
+      "mask_deg": 30,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "wls_0",
+      "mask_deg": 0.0,
+      "weighting": "elevation",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "wls_10",
+      "mask_deg": 10,
+      "weighting": "elevation",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "wls_15",
+      "mask_deg": 15,
+      "weighting": "elevation",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "outliers",
+      "mask_deg": 0.0,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": false,
+      "outliers": true,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "troposphere",
+      "mask_deg": 0.0,
+      "weighting": "none",
+      "ionosphere": false,
+      "troposphere": true,
+      "outliers": false,
+      "alpha": null,
+      "beta": null,
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "ionosphere",
+      "mask_deg": 0.0,
+      "weighting": "none",
+      "ionosphere": true,
+      "troposphere": false,
+      "outliers": false,
+      "alpha": [
+        1.397e-08,
+        -1.49e-08,
+        -5.96e-08,
+        1.192e-07
+      ],
+      "beta": [
+        118800.0,
+        -245800.0,
+        0.0,
+        852000.0
+      ],
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "atmosphere",
+      "mask_deg": 0.0,
+      "weighting": "none",
+      "ionosphere": true,
+      "troposphere": true,
+      "outliers": false,
+      "alpha": [
+        1.397e-08,
+        -1.49e-08,
+        -5.96e-08,
+        1.192e-07
+      ],
+      "beta": [
+        118800.0,
+        -245800.0,
+        0.0,
+        852000.0
+      ],
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    },
+    {
+      "name": "combined",
+      "mask_deg": 10,
+      "weighting": "elevation",
+      "ionosphere": true,
+      "troposphere": true,
+      "outliers": true,
+      "alpha": [
+        1.397e-08,
+        -1.49e-08,
+        -5.96e-08,
+        1.192e-07
+      ],
+      "beta": [
+        118800.0,
+        -245800.0,
+        0.0,
+        852000.0
+      ],
+      "pressure_hpa": 1013.25,
+      "temperature_k": 293.15,
+      "humidity": 0.5
+    }
+  ],
+  "reference_matching": "exact GPS seconds; no interpolation",
+  "troposphere_assumptions": "1013.25 hPa, 293.15 K, relative humidity 0.5; elevation floor 5 deg",
+  "baseline": "original solve_epoch; no elevation mask",
+  "limitations": "moving trajectory; median scatter is not accuracy; internal standardized residuals require redundancy; assumptions are not measured weather"
+}

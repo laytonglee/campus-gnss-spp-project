@@ -1,5 +1,5 @@
      3.04           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE
-CONVBIN 0.7.17                          20261216 070600 UTC PGM / RUN BY / DATE 
+CONVBIN 0.7.17                          20261219 122924 UTC PGM / RUN BY / DATE 
 format: u-blox UBX                                          COMMENT             
 log: /workspace/trajectory_data_from_studyroom_to_dorm.ubx  COMMENT             
                                                             MARKER NAME         

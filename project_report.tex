@@ -1,0 +1,576 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{hyperref}
+
+\newcommand{\overviewpath}{results\string\trajectory\detokenize{_analysis.png}}
+\newcommand{\clockpath}{results\string\receiver\detokenize{_clock.png}}
+
+\title{Campus GNSS Trajectory Estimation Using\\GPS Single-Point Positioning}
+\author{Campus GNSS SPP Project}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This project estimates a receiver trajectory during a campus walk from a
+study room to a dormitory using standalone, single-frequency GPS
+single-point positioning (SPP). A u-blox recording was converted into RINEX
+3.04 observation and broadcast-navigation files. The implemented Python
+pipeline uses GPS L1 C/A-code pseudoranges, broadcast satellite orbits and
+clocks, a first-order Earth-rotation correction, and iterative unweighted
+least squares. The observation period spans 20.28 minutes and contains
+1,117 recorded epochs; a numerical position solution was obtained for every
+recorded epoch. The median position dilution of precision (PDOP) was 3.84 and
+the median post-fit pseudorange residual root mean square (RMS) was 0.835 m.
+The estimated trajectory is predominantly north--south. Its median-centered
+east, north, and up standard deviations were 59.543 m, 270.522 m, and
+8.661 m, respectively. These spreads include actual receiver movement and
+cannot be interpreted as positioning errors, static precision, or absolute
+accuracy. No independent ground-truth trajectory is provided, so absolute
+positioning accuracy cannot be determined from this experiment.
+\end{abstract}
+
+\section{Project Overview}
+\subsection{Objective}
+The objective is to process real GNSS measurements and estimate the receiver
+position at each recorded epoch during a campus trajectory. The project
+implements and examines the main stages of code-based GPS SPP, including
+input parsing, satellite orbit and clock calculation, receiver position and
+clock estimation, and solution quality analysis.
+
+The experiment is a \emph{standalone, post-processed, kinematic} solution.
+It does not use a base station, network corrections, carrier-phase
+positioning, a surveyed reference trajectory, or inertial measurements.
+Each epoch is solved separately; the previous successful solution is used
+only as the next initial guess, not as a dynamic constraint or a substitute
+for a failed solution.
+
+\subsection{Research Questions}
+\begin{enumerate}
+  \item Can a GPS-only SPP implementation obtain numerical solutions for the
+  recorded campus walk using the available broadcast ephemerides?
+  \item How do satellite availability, geometry, residuals, and receiver
+  clock behavior vary during the recording?
+  \item What conclusions can and cannot be drawn without a known reference
+  trajectory?
+\end{enumerate}
+
+\section{Data and Experimental Setup}
+\subsection{Source Data}
+The input consists of the original u-blox binary recording and its RINEX
+3.04 observation and navigation files. The RINEX headers identify CONVBIN
+0.7.17 as the conversion program. The recording is described as a walk from
+the study room to the dormitory; the files do not establish the exact route,
+antenna mounting, receiver model, weather, or ground-truth coordinates.
+Therefore, those details should not be assumed.
+
+\begin{table}[htbp]
+\centering
+\caption{Data files and their roles. All three are in the project data folder.}
+\begin{tabular}{p{0.25\linewidth}p{0.67\linewidth}}
+\toprule
+File type & Role \\
+\midrule
+UBX & Original receiver recording; also used for independent inspection of
+RXM-RAWX receiver-clock-reset flags and raw code changes. \\
+RINEX observation (\texttt{.obs}) & Epoch times and multi-constellation
+observation records, including the GPS C1C pseudoranges used by the solver. \\
+RINEX navigation (\texttt{.nav}) & Broadcast GPS satellite orbital and clock
+parameters used to calculate satellite states. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Observation Characteristics}
+\begin{table}[htbp]
+\centering
+\caption{Characteristics of the supplied observation and navigation data.}
+\begin{tabular}{ll}
+\toprule
+Characteristic & Value \\
+\midrule
+Observation start, GPS time & 2026-12-15 17:05:16.999 \\
+Observation end, GPS time & 2026-12-15 17:25:33.991 \\
+Elapsed duration & 1,216.992 s (20.28 min) \\
+Recorded epochs & 1,117 \\
+Median adjacent-epoch interval & 1.0 s \\
+Intervals greater than 1.5 s & 5; maximum 31.033 s \\
+GPS C1C observations per epoch & 5--11; median 7 \\
+Distinct observed GPS PRNs & 14 \\
+GPS PRNs with navigation records & 6: G05, G11, G15, G20, G21, G29 \\
+Observation signal used & GPS C1C, L1 C/A code \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The observation file also contains records for other constellations and
+additional observation types, such as carrier phase, Doppler, and signal
+strength. They are not used in the SPP solution. Although the navigation
+file is marked as mixed GNSS, the supplied records contain six GPS PRNs
+usable by this GPS-specific implementation. The observation header provides
+an approximate Earth-centered, Earth-fixed (ECEF) position,
+$(-2321145.4535,\ 5391260.5953,\ 2487332.3904)$ m, for initialization.
+This is not a surveyed ground-truth reference.
+
+The stated timestamps are GPS time, not UTC; the project does not convert
+them using leap seconds. The recording is approximately one epoch per
+second, but the observed gaps mean that it is not a continuous 1 Hz series.
+The observation header does not state whether receiver-clock offsets were
+applied.
+
+\section{Methodology: Ten Processing Steps}
+The complete methodology has \textbf{ten steps}, from reading the input to
+interpreting and validating the results. Steps 3--8 are applied at each
+observation epoch. The implementation uses GPS broadcast models consistent
+with the general formulations described in \cite{orbit,clock}.
+
+\subsection{Step 1: Prepare and Inspect the Measurements}
+Read the RINEX observation header and identify the GPS C1C field and
+approximate receiver coordinates. For each accepted observation epoch,
+retain valid GPS C1C pseudoranges above $10^6$ m. Read GPS broadcast
+ephemeris and clock records from the navigation file. The dataset-specific
+reader supports RINEX observation event flags 0 and 1, but it does not
+support all possible RINEX event and multiline observation formats.
+
+\subsection{Step 2: Establish the Time and Initial State}
+Express observation epochs as seconds from the GPS epoch and maintain their
+fractional seconds. Initialize the receiver state using the observation
+header position and zero receiver clock bias:
+\begin{equation}
+ \mathbf{x}_0 = [X_0,\ Y_0,\ Z_0,\ b_0]^T,
+ \qquad b_0=0,
+\end{equation}
+where $b=c\,\delta t_r$ is the receiver clock bias in metres and
+$c=299\,792\,458$ m/s. After a successful fix, its state initializes the
+next epoch. Actual timestamp differences, not epoch indices, are used in
+time-series analysis.
+
+\subsection{Step 3: Select Usable Broadcast Ephemerides}
+For every observed GPS satellite, select the healthy matching ephemeris
+closest in time to the observation. The satellite health and GPS week must
+be present, and the observation must fall within half of the stated
+broadcast fit interval on either side of the ephemeris reference time. If
+the fit interval is missing or zero, a four-hour \emph{total} interval is
+assumed. Satellites without a usable record are excluded and counted.
+Selection is post-processed and may use a record transmitted after the
+observation; this is not a real-time availability test.
+
+\subsection{Step 4: Estimate Signal Transmission Time}
+For pseudorange $P_i$ and receive time $t_r$, the implementation makes an
+initial transmission-time estimate and applies a satellite-clock correction:
+\begin{equation}
+ t_i^{(0)}=t_r-\frac{P_i}{c},
+ \qquad
+ t_i=t_i^{(0)}-\delta t_{s,i}(t_i^{(0)}).
+\end{equation}
+The resulting $t_i$ is used to calculate the satellite orbit and clock.
+This is the project's single clock-correction pass, rather than a full
+iterative signal-flight-time solution.
+
+\subsection{Step 5: Propagate the Satellite Orbit}
+For each selected ephemeris, let $A=(\sqrt{A})^2$ be the semi-major axis,
+$e$ the eccentricity, $t_{oe}$ the orbit reference time, and $\mu$ the GPS
+gravitational constant. With week wrapping for $t_k=t_i-t_{oe}$, calculate
+\begin{align}
+ n &= \sqrt{\frac{\mu}{A^3}}+\Delta n, &
+ M_k &= M_0+n t_k, &
+ E_k-e\sin E_k &= M_k.
+\end{align}
+Kepler's equation is solved by Newton--Raphson iteration. The true anomaly
+$\nu_k$ is obtained from
+\begin{equation}
+ \nu_k=\operatorname{atan2}\!\left(\sqrt{1-e^2}\sin E_k,\ \cos E_k-e\right).
+\end{equation}
+With $\phi_k=\nu_k+\omega$, the broadcast harmonic corrections give
+\begin{align}
+ u_k &= \phi_k+C_{us}\sin 2\phi_k+C_{uc}\cos 2\phi_k,\\
+ r_k &= A(1-e\cos E_k)+C_{rs}\sin 2\phi_k+C_{rc}\cos 2\phi_k,\\
+ i_k &= i_0+\dot{i}t_k+C_{is}\sin 2\phi_k+C_{ic}\cos 2\phi_k.
+\end{align}
+The corrected orbital-plane coordinates are $x'_k=r_k\cos u_k$ and
+$y'_k=r_k\sin u_k$. For the longitude of the ascending node,
+\begin{equation}
+ \Omega_k=\Omega_0+(\dot{\Omega}-\omega_e)t_k-\omega_e t_{oe},
+\end{equation}
+where the last $t_{oe}$ is the broadcast time-of-week and
+$\omega_e$ is the Earth rotation rate. The satellite ECEF position is
+\begin{equation}
+ \mathbf{s}_i=
+ \begin{bmatrix}
+ x'_k\cos\Omega_k-y'_k\cos i_k\sin\Omega_k\\
+ x'_k\sin\Omega_k+y'_k\cos i_k\cos\Omega_k\\
+ y'_k\sin i_k
+ \end{bmatrix}.
+\end{equation}
+
+\subsection{Step 6: Correct the Satellite Clock}
+At the estimated transmission time, the satellite clock correction is
+\begin{equation}
+ \delta t_{s,i}=a_{f0}+a_{f1}\Delta t+a_{f2}\Delta t^2
+ +F e\sqrt{A}\sin E_k,
+ \label{eq:satclock}
+\end{equation}
+where $\Delta t$ is the week-wrapped difference from the clock reference
+time and $F=-4.442807633\times10^{-10}$
+$\mathrm{s}/\sqrt{\mathrm{m}}$. The final term accounts for the relativistic
+effect due to orbital eccentricity. The current model does not apply the GPS
+broadcast group-delay correction, ionospheric delay, or tropospheric delay.
+
+\subsection{Step 7: Form the Pseudorange Model and Solve}
+For receiver ECEF position $\mathbf{r}=[X,Y,Z]^T$, satellite ECEF position
+$\mathbf{s}_i=[X_i,Y_i,Z_i]^T$, and receiver clock bias $b$, the predicted
+code range is
+\begin{align}
+ \widehat P_i &= \rho_i+S_i+b-c\,\delta t_{s,i},\\
+ \rho_i &= \|\mathbf{s}_i-\mathbf{r}\|,\\
+ S_i &= \frac{\omega_e}{c}(X_iY-Y_iX).
+ \label{eq:sagnac}
+\end{align}
+$S_i$ is the implemented first-order Sagnac correction for Earth rotation.
+It uses geometric coordinates rather than the receiver-clock-biased code
+range. Unmodeled atmospheric effects, multipath, measurement noise, and
+other biases remain in the measurement discrepancy.
+
+For each iteration, form $\mathbf{v}=\mathbf{P}-\widehat{\mathbf{P}}$
+and the design matrix $\mathbf{H}$ with rows
+\begin{equation}
+ \mathbf{H}_i =
+ \left[
+ \frac{X-X_i}{\rho_i}-\frac{\omega_e}{c}Y_i,\quad
+ \frac{Y-Y_i}{\rho_i}+\frac{\omega_e}{c}X_i,\quad
+ \frac{Z-Z_i}{\rho_i},\quad 1
+ \right].
+\end{equation}
+Solve the unweighted least-squares problem
+\begin{equation}
+ \Delta\mathbf{x}=\operatorname*{arg\,min}_{\mathbf{d}}
+ \|\mathbf{H}\mathbf{d}-\mathbf{v}\|_2^2,
+ \qquad
+ \mathbf{x}_{\rm new}=\mathbf{x}_{\rm old}+\Delta\mathbf{x}.
+\end{equation}
+The satellite states are prepared once per epoch, while the receiver state
+and geometry are iterated. The four unknowns are $X,Y,Z$, and $b$; at least
+four usable satellites are required.
+
+\subsection{Step 8: Check Convergence and Solution Availability}
+The solver permits at most 10 iterations and accepts convergence when the
+four-component update norm is below $10^{-4}$ in its metre-based state.
+It rejects insufficient satellites, rank-deficient or ill-conditioned
+geometry, nonfinite states, failed linear algebra, and non-convergence.
+The design-matrix condition-number limit is $10^8$. An unavailable fix is
+stored as missing rather than copied from an earlier epoch. Post-fit
+residuals and geometry are recomputed at the returned position.
+
+\subsection{Step 9: Transform to Local Coordinates and Calculate Metrics}
+For all valid ECEF solutions, calculate a component-wise median position
+$\mathbf{r}_0$. The displayed local offsets are
+\begin{equation}
+ \begin{bmatrix}E\\N\\U\end{bmatrix}
+ = \mathbf{R}
+ \left(\mathbf{r}-\mathbf{r}_0\right), \quad
+ \mathbf{R}=
+ \begin{bmatrix}
+ -\sin\lambda & \cos\lambda & 0\\
+ -\sin\varphi\cos\lambda & -\sin\varphi\sin\lambda & \cos\varphi\\
+ \cos\varphi\cos\lambda & \cos\varphi\sin\lambda & \sin\varphi
+ \end{bmatrix},
+\end{equation}
+where $\lambda=\operatorname{atan2}(Y_0,X_0)$ and
+$\varphi=\operatorname{atan2}(Z_0,\sqrt{X_0^2+Y_0^2})$. The code uses
+\emph{geocentric}, not ellipsoidal geodetic, latitude; the resulting up
+direction is not exactly the local ellipsoid normal.
+
+For $n$ usable satellites and post-fit residuals $v_i$, the reported
+residual RMS is
+\begin{equation}
+ \mathrm{RMS}_v=\sqrt{\frac{1}{n}\sum_{i=1}^{n}v_i^2}.
+\end{equation}
+This divides by $n$, not by the residual degrees of freedom. With
+$\mathbf{Q}=(\mathbf{H}^T\mathbf{H})^{-1}$ for full-rank geometry, the
+reported geometry measure is
+\begin{equation}
+ \mathrm{PDOP}=\sqrt{Q_{XX}+Q_{YY}+Q_{ZZ}}.
+\end{equation}
+The implementation evaluates $\mathbf{Q}$ through singular-value
+decomposition. ENU component standard deviations use the sample formula,
+with $N-1$ in the denominator and each component's sample mean. They
+describe the distribution of positions along this moving trajectory; they
+are not deviations from a known true position.
+
+\subsection{Step 10: Examine, Validate, and Interpret the Results}
+Plot the horizontal trajectory, ENU components, PDOP, post-fit residual RMS,
+and estimated receiver clock against elapsed observation time. Examine
+availability, ephemeris exclusions, epoch gaps, and common-satellite code
+changes. Check the implementation using synthetic and independent numerical
+tests, and compare with another solver where available. Finally, separate
+numerical consistency from actual accuracy against an independent reference.
+
+\section{Results}
+\subsection{Solution Availability and Satellite Use}
+The current root-level result files were regenerated from the supplied data
+and reproduce the following summary.
+\begin{table}[htbp]
+\centering
+\caption{Overall SPP solution and quality summary.}
+\begin{tabular}{p{0.65\linewidth}r}
+\toprule
+Metric & Result \\
+\midrule
+Recorded epochs & 1,117 \\
+Numerically solved epochs & 1,117 (100.0\%) \\
+Rejected epochs & 0 \\
+Satellite observations without matching ephemeris & 1,332 \\
+Satellite observations outside ephemeris fit interval & 441 \\
+PDOP: minimum / median / maximum & 3.69 / 3.84 / 12.90 \\
+PDOP: 95th percentile & 4.45 \\
+Post-fit residual RMS: median / 95th percentile / maximum (m)
+ & 0.835 / 2.701 / 6.678 \\
+East / north / up sample standard deviation (m)
+ & 59.543 / 270.522 / 8.661 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Number of usable GPS satellites in each solved epoch.}
+\begin{tabular}{rrr}
+\toprule
+Used satellites & Epochs & Residual degrees of freedom ($n-4$) \\
+\midrule
+4 & 27 & 0 \\
+5 & 475 & 1 \\
+6 & 615 & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 100\% figure applies only to the 1,117 \emph{recorded} epochs; it does
+not imply continuous coverage over the gaps, or that every fix is accurate.
+Ephemeris exclusions are satellite-observation counts, not counts of
+distinct satellites or rejected epochs.
+
+\subsection{Trajectory and Geometry}
+The plotted trajectory is predominantly north--south. The north component
+decreases from approximately 480.7 m at the first fix to $-462.3$ m at the
+last, relative to the median ECEF solution. The east component changes from
+about 69.2 m to $-41.6$ m. The resulting estimated horizontal separation
+between the first and last fixes is approximately 949.5 m. This is a
+straight-line separation of estimated endpoints, not walked path length or
+a validated route distance. Differences from a surveyed route cannot be
+calculated.
+
+The large north and east standard deviations mainly describe the spatial
+extent of this moving dataset and may also include positioning error; they
+cannot be separated into movement and error without a reference. The up
+component also contains any actual elevation changes and model errors. A
+notable adjacent 3D estimated position step of about 78.3 m occurs over
+1.0 s at 17:13:43.991 GPS time. It warrants investigation, but the data
+alone do not establish its cause.
+
+\begin{figure}[htbp]
+\centering
+\IfFileExists{\overviewpath}{%
+  \includegraphics[width=\linewidth]{\overviewpath}%
+}{%
+  \fbox{\parbox{0.85\linewidth}{The trajectory, ENU, PDOP, and residual
+  overview is available in the project results folder.}}%
+}
+\caption{Estimated median-centered trajectory, local offsets, PDOP, and
+post-fit residuals. Offsets are not ground-truth errors.}
+\label{fig:overview}
+\end{figure}
+
+The maximum PDOP, 12.90, occurs at 17:06:29.004 GPS time with four usable
+satellites. The overall median of 3.84 describes geometry, not measurement
+quality. Residual RMS reaches 6.678 m at 17:22:23.991 GPS time with six
+satellites. At the 27 epochs with exactly four satellites, four unknowns
+consume all measurement degrees of freedom; a near-zero residual at such an
+epoch does not demonstrate a correct position. Even with more satellites,
+correlated or common biases can be absorbed by estimated parameters.
+
+\subsection{Receiver Clock Investigation}
+The largest adjacent estimated receiver clock-bias change is
+$-10{,}792{,}420.235$ m at 17:08:02.002 GPS time, over 0.964 s.
+The simultaneous median change of pseudoranges from common GPS satellites is
+$-10{,}792{,}284.354$ m. The corresponding checksum-valid raw RXM-RAWX
+record, GPS week 2449 and receiver time of week 234482.002 s, reports the
+receiver clock-reset-applied status bit \cite{rawx}. For G05, its raw code
+changes from 32,814,314.853 m to 22,022,030.499 m.
+
+This evidence supports a reported receiver clock reset accompanied by a
+common-mode code change. It does not explain why the reset occurred, and
+the magnitude of the common clock change must not be treated directly as a
+position error. The receiver clock is estimated separately at each epoch.
+One invalid or truncated UBX frame was reported by the diagnostic reader.
+
+\begin{figure}[htbp]
+\centering
+\IfFileExists{\clockpath}{%
+  \includegraphics[width=0.9\linewidth]{\clockpath}%
+}{%
+  \fbox{\parbox{0.85\linewidth}{The receiver clock plot is available in the
+  project results folder.}}%
+}
+\caption{Estimated receiver clock bias in milliseconds. Abrupt changes
+should be interpreted together with receiver status and raw measurements.}
+\end{figure}
+
+\section{Validation and Comparison}
+The project's automated tests cover RINEX timestamp handling and unsupported
+records, orbit propagation, Kepler convergence, clock correction and GPS
+week wrapping, ephemeris screening, transmission time, synthetic position
+recovery, geometry rejection, residuals, plot timing, and UBX clock
+diagnostics. An independent numerical integration tests a synthetic orbit;
+a separate bisection and rotation calculation tests a recorded ephemeris.
+In the report-validation run, 20 tests passed and two optional PyRTKLIB tests
+were skipped because that package was not installed.
+
+The project documentation also records an earlier optional PyRTKLIB 0.2.7
+comparison. Using identical parsed ephemerides, satellite positions at the
+first, middle, and last epochs agreed within 1 mm and satellite clock
+corrections within 1 ps. A separate complete-position comparison used
+RTKLIB's own RINEX parsing, GPS broadcast ephemerides, a zero-degree
+elevation mask, and no ionosphere or troposphere model. Among 1,117
+epochs, 1,116 solutions had matching satellite sets; one with a different
+set was excluded from the following statistics.
+\begin{table}[htbp]
+\centering
+\caption{Previously documented 3D differences between the project and
+RTKLIB solutions for matching satellite sets.}
+\begin{tabular}{lr}
+\toprule
+Statistic & Difference (m) \\
+\midrule
+First epoch & 2.607 \\
+Minimum & 1.524 \\
+Median & 2.198 \\
+95th percentile & 6.107 \\
+Maximum & 14.091 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+These are differences between implementations, not errors relative to
+truth. The implementations do not have identical processing and
+weighting, and individual causes of their differences were not isolated.
+The optional comparison was not rerun for this report.
+
+\section{Discussion and Limitations}
+\begin{enumerate}
+ \item \textbf{No ground truth.} There is no surveyed trajectory, static
+ reference point, or independent high-accuracy track. Absolute horizontal,
+ vertical, and three-dimensional accuracy cannot be calculated.
+ \item \textbf{Moving-reference interpretation.} Median-centered ENU
+ offsets include the walk itself. Their standard deviations are neither
+ static repeatability nor positioning-error standard deviations. The median
+ of ECEF coordinates is not necessarily a point visited on the route.
+ \item \textbf{Limited navigation coverage.} Only six GPS PRNs have
+ broadcast records. Many observations lack matching or in-fit ephemerides,
+ leaving only four to six usable satellites per epoch and limited
+ measurement redundancy.
+ \item \textbf{Single constellation and frequency.} Other constellations,
+ frequencies, carrier phase, Doppler, and signal-strength fields are not
+ used. Multi-GNSS processing would require correct constellation-specific
+ time, clock, orbit, and bias handling.
+ \item \textbf{Incomplete error model.} Ionospheric and tropospheric
+ corrections and the broadcast signal group-delay correction are omitted.
+ The solution also lacks measurement weighting, an elevation or
+ signal-strength mask, robust outlier rejection, and multipath mitigation.
+ \item \textbf{Campus environment.} Buildings, foliage, reflections,
+ non-line-of-sight reception, and indoor/outdoor transitions are possible
+ contributors to error, but their occurrence and individual effects are
+ not established by this dataset.
+ \item \textbf{Quality indicators are not accuracy.} PDOP reflects
+ geometry; residuals show agreement with the fitted model. Neither detects
+ all biases, and four-satellite fixes have no residual redundancy.
+ \item \textbf{Timing and receiver behavior.} The timestamps are GPS time,
+ the observation series has gaps, and a receiver clock reset is reported.
+ These factors complicate time-series interpretation.
+ \item \textbf{Coordinate and implementation approximations.} The local
+ frame uses geocentric latitude; satellite transmission time uses a single
+ clock-correction pass; and the RINEX reader supports only a subset of
+ possible records. Ephemeris selection is post-processed and may use later
+ records, so the results do not demonstrate real-time performance.
+ \item \textbf{Generalization.} This is one campus recording with limited
+ experiment metadata. It cannot establish performance across receivers,
+ locations, weather conditions, or satellite geometries.
+\end{enumerate}
+
+\section{Recommendations for Future Work}
+\begin{enumerate}
+ \item Collect a synchronized surveyed or differential-GNSS reference track
+ and calculate horizontal, vertical, and 3D errors, including median,
+ 95th-percentile, and time-dependent errors.
+ \item Add stationary periods at known positions to evaluate static
+ precision separately from movement.
+ \item Record complete same-session navigation data and investigate
+ multi-constellation processing with appropriate time and bias models.
+ \item Add suitable ionospheric, tropospheric, and signal-specific
+ group-delay corrections, and compare results with the uncorrected baseline.
+ \item Examine satellite elevation and signal strength; evaluate weighting,
+ outlier detection, and multipath or non-line-of-sight mitigation without
+ concealing rejected data.
+ \item Investigate large adjacent position changes, time gaps, and
+ receiver-clock resets using raw receiver messages and independent
+ measurements.
+ \item Use a geodetic local frame when comparison with standard ellipsoidal
+ ENU coordinates is required, and repeat the experiment across routes and
+ conditions.
+\end{enumerate}
+
+\section{Reproducibility}
+Run the SPP pipeline from the project root using the project environment:
+\begin{verbatim}
+uv run python src\spp_main.py
+\end{verbatim}
+The pipeline reads the supplied observation and navigation files and writes
+the current CSV tables, summary, and figures to the results folder. The
+three notebooks provide data exploration, component checks, and trajectory
+analysis using the same source modules. To compile this report on Windows,
+run the following twice from the project root:
+\begin{verbatim}
+pdflatex project_report.tex
+\end{verbatim}
+The two figures use the existing PNG files in the results folder; if they
+are unavailable, the report displays placeholders instead. Run the tests
+with:
+\begin{verbatim}
+uv run --no-sync python -m unittest discover -s tests -p "test_*.py" -v
+\end{verbatim}
+The optional PyRTKLIB tests require that package separately; a skip is not
+a successful independent comparison. Root-level results and the saved
+\texttt{new-run} summary agree for the reported metrics. The older
+\texttt{time\_analysis} summary has different statistics and is not used in
+this report. Generated outputs can change when inputs or code change; rerun
+the analysis and update the reported values together.
+
+\section{Conclusion}
+The project successfully produces a GPS-only SPP solution for all recorded
+epochs of the supplied 20.28-minute campus dataset. The solution shows a
+predominantly north--south trajectory, limited satellite redundancy,
+occasional degraded geometry, and a documented receiver clock-reset event.
+The available tests and previously documented cross-solver comparison
+support implementation checking, but they do not establish absolute
+accuracy. A trusted reference trajectory and an improved measurement model
+are needed before quantitative positioning performance can be claimed.
+
+\begin{thebibliography}{9}
+\bibitem{orbit}
+ESA Navipedia, ``GPS and Galileo Satellite Coordinates Computation.''
+\url{https://gssc.esa.int/navipedia/index.php/GPS_and_Galileo_Satellite_Coordinates_Computation}
+
+\bibitem{clock}
+ESA Navipedia, ``Clock Modelling.''
+\url{https://gssc.esa.int/navipedia/index.php/Clock_Modelling}
+
+\bibitem{rawx}
+ROS documentation, ``ublox\_msgs/RxmRAWX Message.''
+\url{https://docs.ros.org/en/noetic/api/ublox_msgs/html/msg/RxmRAWX.html}
+\end{thebibliography}
+\end{document}

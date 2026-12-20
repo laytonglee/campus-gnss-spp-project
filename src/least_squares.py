@@ -5,6 +5,7 @@ import logging
 
 import numpy as np
 
+from atmosphere import geodetic
 from constants import C, OMEGA_E
 from pseudorange import prepare_satellite_measurements
 from rinex_reader import Ephemeris
@@ -77,6 +78,25 @@ def solve_epoch(
     pdop = math.sqrt(float(np.trace(covariance_geometry[:3, :3])))
     rms = math.sqrt(float(np.mean(residuals**2)))
     return state, rms, pdop, len(satellites)
+
+
+def horizontal_vertical_dop(
+    satellites: list[tuple[str, np.ndarray, float, float]], state: np.ndarray
+) -> tuple[float, float]:
+    """Return unweighted HDOP and VDOP in the receiver's geodetic local frame."""
+    design, _ = _linearize(satellites, state)
+    _, singular, vh = np.linalg.svd(design, full_matrices=False)
+    if len(singular) < 4 or singular[-1] <= 0 or singular[0] / singular[-1] > MAX_GEOMETRY_CONDITION:
+        raise ValueError("Cannot calculate DOP for singular or ill-conditioned geometry")
+    covariance = (vh.T / singular**2) @ vh
+    latitude, longitude, _ = geodetic(state[:3])
+    sl, cl = math.sin(longitude), math.cos(longitude)
+    sp, cp = math.sin(latitude), math.cos(latitude)
+    rotation = np.array([[-sl, cl, 0], [-sp * cl, -sp * sl, cp],
+                         [cp * cl, cp * sl, sp]])
+    local_covariance = rotation @ covariance[:3, :3] @ rotation.T
+    return (math.sqrt(float(local_covariance[0, 0] + local_covariance[1, 1])),
+            math.sqrt(float(local_covariance[2, 2])))
 
 
 def ecef_to_enu(delta: np.ndarray, reference: np.ndarray) -> np.ndarray:

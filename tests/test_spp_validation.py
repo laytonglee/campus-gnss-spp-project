@@ -10,7 +10,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from analysis import add_clock_diagnostics
 from constants import C, F_REL, MU, OMEGA_E
-from least_squares import solve_epoch
+from atmosphere import geodetic
+from least_squares import horizontal_vertical_dop, solve_epoch
 from pseudorange import prepare_satellite_measurements
 from rinex_reader import Ephemeris, parse_nav, parse_obs
 from satellite_clock import satellite_clock_correction
@@ -175,6 +176,13 @@ class PositionSolutionTests(unittest.TestCase):
         covariance = np.linalg.inv(np.asarray(design).T @ np.asarray(design))
         expected_pdop = math.sqrt(float(np.trace(covariance[:3, :3])))
         self.assertAlmostEqual(pdop, expected_pdop, places=10)
+        hdop, vdop = horizontal_vertical_dop(satellites, result)
+        latitude, longitude, _ = geodetic(result[:3])
+        up = np.array([math.cos(latitude) * math.cos(longitude),
+                       math.cos(latitude) * math.sin(longitude), math.sin(latitude)])
+        expected_vdop = math.sqrt(float(up @ covariance[:3, :3] @ up))
+        self.assertAlmostEqual(vdop, expected_vdop, places=10)
+        self.assertAlmostEqual(hdop**2 + vdop**2, pdop**2, places=9)
         self.assertEqual(count, 6)
 
     def test_rejects_singular_geometry(self):
@@ -187,6 +195,8 @@ class PositionSolutionTests(unittest.TestCase):
         self.assertTrue(math.isnan(rms) and math.isnan(pdop))
         self.assertEqual(diagnostics, {"singular_or_ill_conditioned_geometry": 1})
         self.assertEqual(count, 4)
+        with self.assertRaisesRegex(ValueError, "singular or ill-conditioned"):
+            horizontal_vertical_dop(satellites, np.array([1., 2., 3., 0.]))
 
     def test_rejects_nonconvergence(self):
         satellites = [("G01", np.ones(3), 0.0, 1.0)] * 4

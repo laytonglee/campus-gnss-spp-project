@@ -3,7 +3,7 @@
 This project processes a campus walk recorded from the study room to the dorm
 and estimates a receiver trajectory with a standalone GPS single-point
 positioning (SPP) implementation. It includes the original u-blox recording,
-RINEX 3 observation/navigation files, modular Python source, three instructional
+RINEX 3 observation/navigation files, modular Python source, four instructional
 notebooks, and generated result files.
 
 The supplied observation log has 1,117 epochs from 17:05:16.999 to
@@ -31,7 +31,8 @@ assignment's ten-minute collection requirement.
 ├── notebooks/
 │   ├── 01_data_exploration.ipynb
 │   ├── 02_spp_testing.ipynb
-│   └── 03_accuracy_analysis.ipynb
+│   ├── 03_accuracy_analysis.ipynb
+│   └── 04_gps_spp_methodology_and_analysis.ipynb
 ├── results/             # generated CSV files, summaries, and plots
 ├── pyproject.toml       # project metadata and dependency constraints
 ├── uv.lock              # resolved dependency lockfile
@@ -53,8 +54,9 @@ assignment's ten-minute collection requirement.
 | `spp_main.py` | Command-line entry point and default input/output locations |
 
 The source directory is added to Python's import path by running the CLI file
-directly or by the notebooks. The notebooks import these same modules rather
-than maintaining a second implementation of the positioning algorithm.
+directly or by the first three notebooks. The fourth notebook contains a
+self-contained snapshot of the baseline and experiment implementations; changes
+to `src` must be synchronized into it separately.
 
 ## Environment setup with uv
 
@@ -123,6 +125,82 @@ uv run python src\spp_main.py --obs data\trajectory_data_from_studyroom_to_dorm.
 The raw UBX file is retained as the original recording; the Python SPP pipeline
 uses the RINEX OBS/NAV pair.
 
+## Controlled experiments
+
+The original pipeline above remains the baseline. Run the separate experiment
+runner without overwriting its outputs:
+
+```powershell
+uv run --no-sync python src\run_experiments.py
+```
+
+By default this writes to `results\experiments`. It compares the original
+solver with 0, 5, 10, 15, 20 and 30 degree masks; elevation-weighted least
+squares (`sin(elevation)^2`); internally standardized residual screening; and
+a Saastamoinen-style tropospheric correction. The troposphere model uses
+assumed surface conditions of 1013.25 hPa, 293.15 K and 50% relative humidity,
+and a simple secant mapping with a 5 degree elevation floor. These are not
+measured weather and the simple mapping is unreliable at low elevations.
+The experimental 0 degree mask differs from the original baseline, which has
+no elevation mask. PDOP remains the unweighted geometric PDOP.
+
+The updated NAV header includes GPSA/GPSB ionospheric coefficients. A copy
+is provided in `data\klobuchar_coefficients.json` for the experiment runner.
+The header does not independently establish their validity interval; verify
+their provenance and applicability to the observation period. If the NAV
+file changes, check the JSON against its GPSA/GPSB records before reuse.
+To include the Klobuchar-only, combined atmospheric and combined-model
+configurations:
+
+```powershell
+uv run --no-sync python src\run_experiments.py --coefficients data\klobuchar_coefficients.json --coefficients-source "GPSA/GPSB in supplied RINEX NAV header; validity interval not independently verified" --output results\experiments-with-iono
+```
+
+For moving-trajectory accuracy, provide an independent reference CSV with
+columns `time_gps_seconds,x_m,y_m,z_m`. Time is seconds since the GPS epoch
+1980-01-06 in GPS time, and positions are ECEF metres in the same frame and
+antenna reference point as the SPP solution. Matching is **exact**; there is
+no interpolation, time-system conversion or antenna offset correction.
+Prepare and verify synchronization, datum and antenna offsets beforehand:
+
+```powershell
+uv run --no-sync python src\run_experiments.py --reference data\reference.csv --reference-description "frame, antenna and time-alignment provenance"
+```
+
+No reference is supplied, so reference accuracy metrics are unavailable by default. A static
+control point is not a valid reference for the entire moving route.
+`epochs.csv` records per-epoch solutions, reference errors and status;
+`residuals.csv` contains post-fit residuals per satellite; `comparison.csv`
+contains fix rates, four-satellite counts, residual statistics, PDOP, HDOP,
+VDOP, elapsed processing times and, when matched, ENU/horizontal/3D RMSE and
+mean errors plus ENU error standard deviations. ENU mean errors are signed;
+horizontal and 3D mean errors are mean distances. ENU error standard deviation
+uses the sample definition and requires at least two matched fixes. The residual
+figures show distributions and per-satellite time series. Input assumptions
+and configurations are recorded in `experiment_metadata.json`.
+Processing times include the runner's diagnostic work and are not benchmark
+measurements. Reference metrics use only matching fixed epochs; compare
+configurations on a common matched epoch set before drawing accuracy claims.
+The baseline `spp_results.csv` also includes HDOP and VDOP per fixed epoch.
+These DOP values are unweighted geometric measures in the WGS-84 geodetic
+local frame, including for weighted experiments; they are not accuracy errors.
+
+The outlier experiment uses a threshold of 3 on internally standardized
+weighted post-fit residuals, removing one observation at a time only when
+redundancy remains. This statistic is bounded by the square root of the
+residual degrees of freedom; with this dataset's at most six usable GPS
+satellites it cannot exceed 3, so this experiment cannot identify outliers
+here. Four-satellite fixes have no residual redundancy. Small residuals,
+median-centered trajectory scatter, and agreement with another solver are
+not independent accuracy measurements. The optional variance-based weighting
+model remains unimplemented because no measurement variance model has been
+established.
+
+The Klobuchar implementation follows the
+[Navipedia algorithm](https://gssc.esa.int/navipedia/index.php/Klobuchar_Ionospheric_Model).
+Both atmospheric models are approximations, and neither an improvement nor a
+best elevation mask can be established without a suitable reference.
+
 ## Notebook workflow
 
 Open the notebooks from VS Code and execute them from top to bottom:
@@ -137,6 +215,14 @@ Open the notebooks from VS Code and execute them from top to bottom:
 3. **`03_accuracy_analysis.ipynb`** solves all epochs, computes ENU scatter,
    summarizes PDOP/residuals, plots the trajectory and quality measures, and
    writes the analysis outputs.
+4. **`04_gps_spp_methodology_and_analysis.ipynb`** traces the baseline and runs the atmospheric,
+   weighting, elevation-mask and residual experiments in memory. It includes a
+   skyplot and per-satellite atmospheric delay diagnostics, checks the
+   coefficient JSON against the NAV header and optionally evaluates an
+   independent reference trajectory. The evaluation section reports HDOP and
+   VDOP and adds reference-based mean errors and standard deviations when a
+   reference is supplied. Functions and analysis steps have separate titled
+   cells with explanations and relevant equations; run the cells in order.
 
 The notebooks find the project root whether the working directory is the
 repository root or `notebooks/`. Keep `data/` and `src/` at their documented

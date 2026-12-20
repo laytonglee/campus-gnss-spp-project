@@ -1,7 +1,14 @@
      3.04           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE
-CONVBIN 0.7.17                          20261216 070600 UTC PGM / RUN BY / DATE 
+CONVBIN 0.7.17                          20261219 122924 UTC PGM / RUN BY / DATE 
 format: u-blox UBX                                          COMMENT             
 log: /workspace/trajectory_data_from_studyroom_to_dorm.ubx  COMMENT             
+GPSA    .1397D-07  -.1490D-07  -.5960D-07   .1192D-06       IONOSPHERIC CORR    
+GPSB    .1188D+06  -.2458D+06   .0000D+00   .8520D+06       IONOSPHERIC CORR    
+GAL     .1145D+03  -.1641D+00  -.4486D-02                   IONOSPHERIC CORR    
+QZSA    .2794D-08  -.4992D-06  -.3874D-05  -.7629D-05       IONOSPHERIC CORR    
+QZSB    .1290D+06   .1147D+07   .8323D+07   .8323D+07       IONOSPHERIC CORR    
+BDSA    .2701D-07  -.4470D-07  -.3576D-06   .8941D-06       IONOSPHERIC CORR    
+BDSB    .1208D+06  -.6554D+05  -.6554D+06   .7209D+06       IONOSPHERIC CORR    
                                                             END OF HEADER       
 G20 2026 12 15 18 00 00  .333313830197D-03  .363797880709D-11  .000000000000D+00
       .600000000000D+02 -.642812500000D+02  .450733060555D-08  .247211121655D+01

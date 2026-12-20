@@ -7,7 +7,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from least_squares import ecef_to_enu, solve_epoch
+from least_squares import ecef_to_enu, horizontal_vertical_dop, solve_epoch
+from pseudorange import prepare_satellite_measurements
 from rinex_reader import parse_nav, parse_obs
 from constants import C
 
@@ -116,9 +117,12 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
         )
         if solution is None:
             position = [math.nan, math.nan, math.nan, math.nan]
+            hdop, vdop = math.nan, math.nan
         else:
             state = solution
             position = solution.tolist()
+            satellites = prepare_satellite_measurements(epoch["time"], epoch["measurements"], ephemerides)
+            hdop, vdop = horizontal_vertical_dop(satellites, solution)
         rows.append({
             "time_gps": epoch["datetime"].replace(tzinfo=None).isoformat(),
             "gps_observations": len(epoch["measurements"]),
@@ -129,6 +133,8 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
             "clock_bias_m": position[3],
             "residual_rms_m": residual_rms,
             "pdop": pdop,
+            "hdop": hdop,
+            "vdop": vdop,
             "fixed": int(solution is not None),
         })
 
@@ -148,6 +154,8 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
                header="east_m,north_m,up_m", comments="")
     standard_deviation = np.std(enu, axis=0, ddof=1) if len(enu) > 1 else np.full(3, math.nan)
     fixed_pdop = np.array([row["pdop"] for row in fixed_rows])
+    fixed_hdop = np.array([row["hdop"] for row in fixed_rows])
+    fixed_vdop = np.array([row["vdop"] for row in fixed_rows])
     fixed_rms = np.array([row["residual_rms_m"] for row in fixed_rows])
     duration_min = (epochs[-1]["time"] - epochs[0]["time"]) / 60
     summary = (
@@ -159,6 +167,7 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
         f"E={standard_deviation[0]:.3f}, N={standard_deviation[1]:.3f}, U={standard_deviation[2]:.3f}\n"
         f"PDOP median/min/max: {np.median(fixed_pdop):.2f}/"
         f"{np.min(fixed_pdop):.2f}/{np.max(fixed_pdop):.2f}\n"
+        f"HDOP median: {np.median(fixed_hdop):.2f}; VDOP median: {np.median(fixed_vdop):.2f}\n"
         f"Residual RMS median (m): {np.median(fixed_rms):.3f}\n"
         f"Rejected epochs by reason: {solution_rejections or 'none'}\n"
         f"Excluded satellite observations by ephemeris reason: {ephemeris_rejections or 'none'}\n"
@@ -190,6 +199,8 @@ def run_analysis(obs_path: Path, nav_path: Path, output_dir: Path) -> list[dict[
             ["north_std_m", standard_deviation[1]],
             ["up_std_m", standard_deviation[2]],
             ["median_pdop", np.median(fixed_pdop)],
+            ["median_hdop", np.median(fixed_hdop)],
+            ["median_vdop", np.median(fixed_vdop)],
             ["median_residual_rms_m", np.median(fixed_rms)],
         ])
     print(summary)
