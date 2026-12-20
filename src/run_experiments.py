@@ -16,6 +16,7 @@ from experimental_solver import Experiment, solve_experiment
 from least_squares import _linearize, horizontal_vertical_dop, solve_epoch
 from pseudorange import prepare_satellite_measurements
 from rinex_reader import parse_nav, parse_obs
+from safe_paths import project_path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -217,12 +218,12 @@ def run(obs: Path, nav: Path, output: Path, coefficients: dict | None,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--obs", type=Path, default=ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.obs")
-    parser.add_argument("--nav", type=Path, default=ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.nav")
-    parser.add_argument("--output", type=Path, default=ROOT / "results" / "experiments")
-    parser.add_argument("--coefficients", type=Path, help="JSON with GPS alpha and beta arrays")
+    parser.add_argument("--obs", type=project_path, default=ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.obs")
+    parser.add_argument("--nav", type=project_path, default=ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.nav")
+    parser.add_argument("--output", type=project_path, default=ROOT / "results" / "experiments")
+    parser.add_argument("--coefficients", type=project_path, help="JSON with GPS alpha and beta arrays")
     parser.add_argument("--coefficients-source", default="", help="Provenance and validity time of GPS coefficients")
-    parser.add_argument("--reference", type=Path, help="Reference CSV, GPS seconds and ECEF metres")
+    parser.add_argument("--reference", type=project_path, help="Reference CSV, GPS seconds and ECEF metres")
     parser.add_argument("--reference-description", default="", help="Datum, time alignment and antenna details")
     args = parser.parse_args()
     if args.reference and not args.reference_description:

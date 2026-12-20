@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
 
+from safe_paths import project_path
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAWX_HEADER = struct.Struct("<dHbBBB2x")
 RAWX_MEASUREMENT = struct.Struct("<ddfBBBBHBBBBBB")
@@ -102,7 +104,7 @@ def clock_changes(epochs: list[RawxEpoch]) -> list[dict[str, object]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ubx", type=Path, default=PROJECT_ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.ubx")
+    parser.add_argument("--ubx", type=project_path, default=PROJECT_ROOT / "data" / "trajectory_data_from_studyroom_to_dorm.ubx")
     parser.add_argument("--week", type=int, required=True, help="GPS week to inspect")
     parser.add_argument("--tow", type=float, required=True, help="Receiver time of week in seconds")
     parser.add_argument("--window", type=float, default=5.0, help="Seconds on either side of the requested time")
